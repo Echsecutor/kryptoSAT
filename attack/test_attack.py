@@ -7,6 +7,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import fq  # noqa: E402
+import lp_attack  # noqa: E402
+import lp_scheme  # noqa: E402
 from anf import evaluate, mul, negated_clause  # noqa: E402
 from linear_attack import attack  # noqa: E402
 from model import decrypt, encrypt, keygen  # noqa: E402
@@ -42,6 +45,38 @@ class AttackTest(unittest.TestCase):
                     _, clauses = keygen(64, 320, 3, rng)
                     cipher = encrypt(clauses, bit, beta, rng, variant)
                     self.assertEqual(attack(clauses, cipher, 64, beta).bit, bit)
+
+
+class LevyPerretTest(unittest.TestCase):
+    def test_clause_polynomial_vanishes_exactly_on_satisfying_points(self):
+        q, T, F = 7, 3, 5
+        pub = lp_scheme.PublicKey(lp_scheme.Params(3, q=q), T, F, [])
+        poly = pub.clause_poly((1, -2, 3))
+        for bits in range(8):
+            point = [T if bits >> i & 1 else F for i in range(3)]
+            satisfied = bool(bits & 1) or not bits & 2 or bool(bits & 4)
+            self.assertEqual(fq.evaluate(poly, point, q) == 0, satisfied)
+
+    def test_keygen_plants_y_and_no_two_clauses_share_two_literals(self):
+        params = lp_scheme.Params(60, q=11)
+        y, pub = lp_scheme.keygen(params, random.Random(3))
+        self.assertEqual(len(pub.clauses), params.m)
+        pairs = [frozenset(p) for c in pub.clauses for p in ((c[0], c[1]), (c[0], c[2]),
+                                                              (c[1], c[2]))]
+        self.assertEqual(len(pairs), len(set(pairs)))
+        for c in pub.clauses:
+            self.assertEqual(fq.evaluate(pub.clause_poly(c), y, params.q), 0)
+
+    def test_attack_recovers_message_without_secret_key(self):
+        for q, terms in ((65521, "lg"), (3, "sqrt"), (5, "ln")):
+            with self.subTest(q=q, terms=terms):
+                rng = random.Random(q)
+                params = lp_scheme.Params(40, q=q, terms=terms)
+                y, pub = lp_scheme.keygen(params, rng)
+                msg = rng.randrange(q)
+                cipher = lp_scheme.encrypt(pub, msg, rng)
+                self.assertEqual(lp_scheme.decrypt(cipher, y, q), msg)
+                self.assertEqual(lp_attack.attack(pub, cipher).message, msg)
 
 
 if __name__ == "__main__":

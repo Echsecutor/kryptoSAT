@@ -1,13 +1,16 @@
 # kryptoSAT linear-algebra attack
 
-A ciphertext-only attack on the 2015 kryptoSAT scheme ([arXiv:1507.08094](http://arxiv.org/abs/1507.08094)). It recovers each plaintext bit from the public key and the ciphertext by deciding ideal membership with sparse Gaussian elimination over GF(2). Pure Python 3.10+ with no dependencies.
+A ciphertext-only attack on the 2015 kryptoSAT scheme ([arXiv:1507.08094](http://arxiv.org/abs/1507.08094)). It recovers each plaintext bit from the public key and the ciphertext by deciding ideal membership with sparse Gaussian elimination over GF(2). The same attack over F_q breaks the 2003 SAT-based Polly Cracker of Levy-dit-Vehel and Perret (`lp_*.py`). Pure Python 3.10+ with no dependencies.
 
 ## Files
 
 - `anf.py`: GF(2) polynomials in algebraic normal form (monomials as bit masks)
 - `model.py`: reference model of the scheme (key generation, encryption as in the 2015 paper, `variant="poc"` as in `src/encrypt.h`) and readers for the PoC file formats
 - `linear_attack.py`: the attack (`attack(clauses, cipher, n, beta)`)
-- `experiments.py`: prints the result table (one markdown row per parameter set)
+- `experiments.py`: prints the result tables (one markdown row per parameter set)
+- `fq.py`: sparse polynomials over a prime field F_q and a sparse echelon form
+- `lp_scheme.py`: reference model of the SAT-based Polly Cracker of Levy-dit-Vehel and Perret (INRIA RR-4698, 2003) over F_q. Their clause generator `hgen2` is unpublished; the model reconstructs it from the report (balanced literal bag, discarding clauses the secret falsifies, no two clauses sharing two literals)
+- `lp_attack.py`: the same ideal-membership attack over F_q (`attack(pub, cipher)` returns the plaintext)
 - `test_attack.py`: unit tests
 
 ## Usage
@@ -22,6 +25,10 @@ python3 -I attack/experiments.py sim --n 1024 --beta 3 --trials 3   # recommende
 
 # ciphertexts produced by the original C++ proof of concept
 make && python3 -I attack/experiments.py poc --n 128 256 1024 --bits 8
+
+# Levy-dit-Vehel--Perret scheme at the parameters of their report (m = 3.5 n)
+python3 -I attack/experiments.py lp --n 100 500 550 600 --terms ln lg sqrt --beta 0.3333333 0.25
+python3 -I attack/experiments.py lp --q 3 5 7 --n 100 500 --terms lg sqrt --beta 0.3333333 1
 ```
 
 `attack()` returns the bit (`None` if it fails, i.e. neither `g` nor `g+1` lies in the span it built), the number of columns, the rank, the remainder size, the number of repair rounds and the time taken. A returned bit is always correct: every element of the span vanishes at the private key.
