@@ -26,3 +26,11 @@
 *.exe
 *.out
 *.app
+
+# build output of the C++ proof of concept
+bin/
+test-out/
+
+# Python
+__pycache__/
+.ruff_cache/
