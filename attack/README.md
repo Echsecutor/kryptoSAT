@@ -1,6 +1,6 @@
 # kryptoSAT linear-algebra attack
 
-A ciphertext-only attack on the 2015 kryptoSAT scheme ([arXiv:1507.08094](http://arxiv.org/abs/1507.08094)). It recovers each plaintext bit from the public key and the ciphertext by deciding ideal membership with sparse Gaussian elimination over GF(2). The same attack over F_q breaks the 2003 SAT-based Polly Cracker of Levy-dit-Vehel and Perret (`lp_*.py`). Pure Python 3.10+ with no dependencies.
+A ciphertext-only attack on the 2015 kryptoSAT scheme ([arXiv:1507.08094](http://arxiv.org/abs/1507.08094)). It recovers each plaintext bit from the public key and the ciphertext by deciding ideal membership with sparse Gaussian elimination over GF(2). The same attack over F_q breaks the 2003 SAT-based Polly Cracker of Levy-dit-Vehel and Perret (`lp_*.py`). Gaussian elimination on the public key alone recovers the private key of the 2025 equilibrium-SAT scheme of Cho (`cho_*.py`). Pure Python 3.10+ with no dependencies.
 
 ## Files
 
@@ -11,6 +11,8 @@ A ciphertext-only attack on the 2015 kryptoSAT scheme ([arXiv:1507.08094](http:/
 - `fq.py`: sparse polynomials over a prime field F_q and a sparse echelon form
 - `lp_scheme.py`: reference model of the SAT-based Polly Cracker of Levy-dit-Vehel and Perret (INRIA RR-4698, 2003) over F_q. Their clause generator `hgen2` is unpublished; the model reconstructs it from the report (balanced literal bag, discarding clauses the secret falsifies, no two clauses sharing two literals)
 - `lp_attack.py`: the same ideal-membership attack over F_q (`attack(pub, cipher)` returns the plaintext)
+- `cho_scheme.py`: reference model of the equilibrium-SAT scheme of K.-B. Cho ([arXiv:2512.02598](https://arxiv.org/abs/2512.02598), 2025): key generation, Methods 2 and 3 (literal-spectrum swaps) and Method 4 (split clause groups). See the note below
+- `cho_attack.py`: key recovery (`recover_key(pub)`). A clause with exactly t true literals is a linear equation in the private key, which also holds modulo 2, so GF(2) elimination returns the key (up to complement for even clause length, which is an equally valid key). A returned key is checked against every clause
 - `test_attack.py`: unit tests
 
 ## Usage
@@ -29,6 +31,13 @@ make && python3 -I attack/experiments.py poc --n 128 256 1024 --bits 8
 # Levy-dit-Vehel--Perret scheme at the parameters of their report (m = 3.5 n)
 python3 -I attack/experiments.py lp --n 100 500 550 600 --terms ln lg sqrt --beta 0.3333333 0.25
 python3 -I attack/experiments.py lp --q 3 5 7 --n 100 500 --terms lg sqrt --beta 0.3333333 1
+
+# Cho's equilibrium-SAT scheme at the parameters of its Table 1 (m = 20)
+python3 -I attack/experiments.py cho --n 512 1024 --trials 5
 ```
 
 `attack()` returns the bit (`None` if it fails, i.e. neither `g` nor `g+1` lies in the span it built), the number of columns, the rank, the remainder size, the number of repair rounds and the time taken. A returned bit is always correct: every element of the span vanishes at the private key.
+
+## Note on the model of Cho's scheme
+
+`cho_scheme.py` implements the scheme of Cho solely for research purposes: to generate test instances for the cryptanalysis in `cho_attack.py` and to show that the attack works. It is not an implementation for use. The scheme is broken: do not use it to protect data. The scheme is described in [arXiv:2512.02598](https://arxiv.org/abs/2512.02598) and is the subject of patent rights of its author (KR 10-2837502, PCT/KR2025/095085). Nothing here grants or implies a license to those rights.

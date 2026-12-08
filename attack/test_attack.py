@@ -7,6 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import cho_attack  # noqa: E402
+import cho_scheme  # noqa: E402
 import fq  # noqa: E402
 import lp_attack  # noqa: E402
 import lp_scheme  # noqa: E402
@@ -61,8 +63,8 @@ class LevyPerretTest(unittest.TestCase):
         params = lp_scheme.Params(60, q=11)
         y, pub = lp_scheme.keygen(params, random.Random(3))
         self.assertEqual(len(pub.clauses), params.m)
-        pairs = [frozenset(p) for c in pub.clauses for p in ((c[0], c[1]), (c[0], c[2]),
-                                                              (c[1], c[2]))]
+        pairs = [frozenset(p) for c in pub.clauses
+                 for p in ((c[0], c[1]), (c[0], c[2]), (c[1], c[2]))]
         self.assertEqual(len(pairs), len(set(pairs)))
         for c in pub.clauses:
             self.assertEqual(fq.evaluate(pub.clause_poly(c), y, params.q), 0)
@@ -77,6 +79,42 @@ class LevyPerretTest(unittest.TestCase):
                 cipher = lp_scheme.encrypt(pub, msg, rng)
                 self.assertEqual(lp_scheme.decrypt(cipher, y, q), msg)
                 self.assertEqual(lp_attack.attack(pub, cipher).message, msg)
+
+
+class ChoTest(unittest.TestCase):
+    def test_keygen_plants_x_with_exact_true_counts(self):
+        for split in (False, True):
+            with self.subTest(split=split):
+                params = cho_scheme.Params(40, m=10, k=2, split=split)
+                x, pub = cho_scheme.keygen(params, random.Random(5))
+                occurrences = 2 * params.m * params.n
+                self.assertGreater(len(pub.clauses), 0.9 * occurrences / (2 * params.k + split))
+                for c, t in zip(pub.clauses, pub.ntrue):
+                    self.assertEqual(len({abs(lit) for lit in c}), 2 * params.k + split)
+                    self.assertEqual(sum(cho_scheme.is_true(lit, x) for lit in c), t)
+
+    def test_encryption_decrypts(self):
+        rng = random.Random(6)
+        x, pub = cho_scheme.keygen(cho_scheme.Params(256), rng)   # Method 3 needs n >> 2^b
+        for p in range(16):
+            spec = cho_scheme.encrypt_swap(pub, p, 4, 200, rng)
+            self.assertEqual(cho_scheme.decrypt_swap(spec, x, pub.k), p)
+        x, pub = cho_scheme.keygen(cho_scheme.Params(64, split=True), rng)
+        for p in (0, 5, 31):
+            spec = cho_scheme.encrypt_split(pub, p, 32, rng)
+            self.assertEqual(cho_scheme.decrypt_split(spec, x, pub.k), p)
+
+    def test_attack_recovers_a_working_key_from_the_public_key(self):
+        rng = random.Random(7)
+        for split in (False, True):
+            with self.subTest(split=split):
+                x, pub = cho_scheme.keygen(cho_scheme.Params(256, split=split), rng)
+                key = cho_attack.recover_key(pub).key
+                expected = [x] if split else [x, [1 - v for v in x]]
+                self.assertIn(key, expected)
+                if not split:
+                    spec = cho_scheme.encrypt_swap(pub, 9, 4, 200, rng)
+                    self.assertEqual(cho_scheme.decrypt_swap(spec, key, pub.k), 9)
 
 
 if __name__ == "__main__":

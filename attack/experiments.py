@@ -4,6 +4,7 @@
   python3 -I attack/experiments.py poc --n 256 1024 --bits 8      # attacks bin/kryptoSAT output
   python3 -I attack/experiments.py lp --n 100 500 600 --terms lg sqrt --trials 10
                                        # Levy-dit-Vehel--Perret SAT-based Polly Cracker
+  python3 -I attack/experiments.py cho --n 512 1024 --trials 5   # Cho equilibrium SAT
 
 Prints one markdown table row per parameter set.
 """
@@ -21,6 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import cho_attack  # noqa: E402
+import cho_scheme  # noqa: E402
 import lp_attack  # noqa: E402
 import lp_scheme  # noqa: E402
 from linear_attack import attack  # noqa: E402
@@ -110,6 +113,49 @@ def levy_perret(args) -> None:
                           flush=True)
 
 
+def cho(args) -> None:
+    """Key recovery from the public key, then decryption of `cts` ciphertexts per key.
+    Defaults are Table 1 of Cho: m = 20, clause length 4 with e = 0.3 * clauses and b = 4
+    (Methods 2/3), clause length 5 split with b = 10, e = 2^10 (Method 4)."""
+    print("| method | clause length | n | clauses | trials | keys recovered "
+          "| ciphertexts decrypted | GF(2) rank | mean attack s |\n"
+          "|---|---|---|---|---|---|---|---|---|")
+    for n in args.n:
+        for clause_len in args.clause_len:
+            split = clause_len % 2 == 1
+            params = cho_scheme.Params(n, m=args.m, k=clause_len // 2, split=split)
+            rng = random.Random(args.seed + n + clause_len)
+            keys = cts = ok_cts = 0
+            ranks, secs, sizes = [], [], []
+            for _ in range(args.trials):
+                x, pub = cho_scheme.keygen(params, rng)
+                r = cho_attack.recover_key(pub)
+                ranks.append(r.rank)
+                secs.append(r.seconds)
+                sizes.append(len(pub.clauses))
+                if r.key is None:
+                    continue
+                keys += r.key in (x, [1 - v for v in x])
+                for _ in range(args.cts):
+                    cts += 1
+                    if split:
+                        e = 2 ** args.split_bits
+                        p = rng.randrange(e)
+                        spec = cho_scheme.encrypt_split(pub, p, e, rng)
+                        assert cho_scheme.decrypt_split(spec, x, params.k) == p
+                        ok_cts += cho_scheme.decrypt_split(spec, r.key, params.k) == p
+                    else:
+                        p = rng.randrange(2 ** args.bits)
+                        spec = cho_scheme.encrypt_swap(pub, p, args.bits,
+                                                       int(0.3 * len(pub.clauses)), rng)
+                        assert cho_scheme.decrypt_swap(spec, x, params.k) == p
+                        ok_cts += cho_scheme.decrypt_swap(spec, r.key, params.k) == p
+            print(f"| {'4' if split else '2/3'} | {clause_len} | {n} "
+                  f"| {statistics.mean(sizes):.0f} | {args.trials} | {keys}/{args.trials} "
+                  f"| {ok_cts}/{cts} | {min(ranks)}-{max(ranks)} "
+                  f"| {statistics.mean(secs):.2f} |", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -133,8 +179,18 @@ def main() -> None:
     lp.add_argument("--beta", type=float, nargs="+", default=[1 / 3])
     lp.add_argument("--trials", type=int, default=10)
     lp.add_argument("--seed", type=int, default=2003)
+    ch = sub.add_parser("cho")
+    ch.add_argument("--n", type=int, nargs="+", default=[512, 1024])
+    ch.add_argument("--m", type=int, default=20, help="uses of each literal")
+    ch.add_argument("--clause-len", type=int, nargs="+", default=[4, 8, 5],
+                    help="even: Methods 2/3; odd: split key of Method 4")
+    ch.add_argument("--bits", type=int, default=4, help="b of Method 3")
+    ch.add_argument("--split-bits", type=int, default=10, help="b of Method 4, e = 2^b")
+    ch.add_argument("--trials", type=int, default=5)
+    ch.add_argument("--cts", type=int, default=10, help="ciphertexts per key")
+    ch.add_argument("--seed", type=int, default=2025)
     args = parser.parse_args()
-    {"sim": simulate, "poc": poc, "lp": levy_perret}[args.mode](args)
+    {"sim": simulate, "poc": poc, "lp": levy_perret, "cho": cho}[args.mode](args)
 
 
 if __name__ == "__main__":

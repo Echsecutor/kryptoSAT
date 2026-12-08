@@ -33,8 +33,9 @@ class Params:
     q: int = 65521
     ratio: float = 3.5               # m / n, Sect. 5
     beta: float = 1 / 3              # m' / m, Sect. 5
-    terms: str = "lg"                # monomials per multiplier: "lg", "sqrt" (Sect. 3) or
-                                     # "ln", which matches the ciphertext sizes of Sect. 5.2
+    # monomials per multiplier: "lg", "sqrt" (Sect. 3) or "ln", which matches the
+    # ciphertext sizes of Sect. 5.2
+    terms: str = "lg"
 
     @property
     def m(self) -> int:
