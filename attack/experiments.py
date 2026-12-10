@@ -5,6 +5,8 @@
   python3 -I attack/experiments.py lp --n 100 500 600 --terms lg sqrt --trials 10
                                        # Levy-dit-Vehel--Perret SAT-based Polly Cracker
   python3 -I attack/experiments.py cho --n 512 1024 --trials 5   # Cho equilibrium SAT
+  python3 -I attack/experiments.py tbl --shape 16x16 16x32 --k 5 4 3 --t 4 5 2
+                                       # Cho TBL-MSE keys (topology-induced equilibrium SAT)
 
 Prints one markdown table row per parameter set.
 """
@@ -24,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cho_attack  # noqa: E402
 import cho_scheme  # noqa: E402
+import cho_tbl  # noqa: E402
 import lp_attack  # noqa: E402
 import lp_scheme  # noqa: E402
 from linear_attack import attack  # noqa: E402
@@ -113,47 +116,69 @@ def levy_perret(args) -> None:
                           flush=True)
 
 
+def _cho_run(pub, x, args, rng) -> tuple:
+    """Key recovery, then `args.cts` ciphertexts decrypted with the recovered key: Method 4
+    (partitioned, e = 2^split_bits, capped by the smaller clause group) for split keys,
+    else Method 3 (e = 0.3 * clauses)."""
+    r = cho_attack.recover_key(pub)
+    split = len(pub.clauses[0]) % 2 == 1
+    group = min(pub.ntrue.count(pub.k), pub.ntrue.count(pub.k + 1))
+    ok_key = r.key in (x, [1 - v for v in x])
+    ok_cts = 0
+    for _ in range(args.cts if r.key else 0):
+        if split:
+            e = 2 ** min(args.split_bits, group.bit_length() - 1)
+            p = rng.randrange(e)
+            spec = cho_scheme.encrypt_split(pub, p, e, rng)
+            assert cho_scheme.decrypt_split(spec, x, pub.k) == p
+            ok_cts += cho_scheme.decrypt_split(spec, r.key, pub.k) == p
+        else:
+            p = rng.randrange(2 ** args.bits)
+            spec = cho_scheme.encrypt_swap(pub, p, args.bits, int(0.3 * len(pub.clauses)), rng)
+            assert cho_scheme.decrypt_swap(spec, x, pub.k) == p
+            ok_cts += cho_scheme.decrypt_swap(spec, r.key, pub.k) == p
+    return ok_key, ok_cts, r.rank, r.seconds, len(pub.clauses)
+
+
+def _cho_rows(label: str, keys, args, rng) -> None:
+    """Print one table row for the (x, pub) pairs produced lazily by `keys` (sharing `rng`)."""
+    res = [_cho_run(pub, x, args, rng) for x, pub in keys]
+    ranks = [r[2] for r in res]
+    print(f"| {label} | {res[0][4]} | {len(res)} | {sum(r[0] for r in res)}/{len(res)} "
+          f"| {sum(r[1] for r in res)}/{args.cts * len(res)} | {min(ranks)}-{max(ranks)} "
+          f"| {statistics.mean(r[3] for r in res):.2f} |", flush=True)
+
+
+def _cho_header(*cols: str) -> None:
+    cols += ("clauses", "trials", "keys recovered", "ciphertexts decrypted", "GF(2) rank",
+             "mean attack s")
+    print("| " + " | ".join(cols) + " |\n" + "|---" * len(cols) + "|")
+
+
 def cho(args) -> None:
-    """Key recovery from the public key, then decryption of `cts` ciphertexts per key.
-    Defaults are Table 1 of Cho: m = 20, clause length 4 with e = 0.3 * clauses and b = 4
-    (Methods 2/3), clause length 5 split with b = 10, e = 2^10 (Method 4)."""
-    print("| method | clause length | n | clauses | trials | keys recovered "
-          "| ciphertexts decrypted | GF(2) rank | mean attack s |\n"
-          "|---|---|---|---|---|---|---|---|---|")
+    """Cho 2025: defaults are its Table 1, m = 20, clause length 4 with b = 4 (Methods
+    2/3) and clause length 5 split with b = 10, e = 2^10 (Method 4)."""
+    _cho_header("method", "clause length", "n")
     for n in args.n:
         for clause_len in args.clause_len:
             split = clause_len % 2 == 1
             params = cho_scheme.Params(n, m=args.m, k=clause_len // 2, split=split)
             rng = random.Random(args.seed + n + clause_len)
-            keys = cts = ok_cts = 0
-            ranks, secs, sizes = [], [], []
-            for _ in range(args.trials):
-                x, pub = cho_scheme.keygen(params, rng)
-                r = cho_attack.recover_key(pub)
-                ranks.append(r.rank)
-                secs.append(r.seconds)
-                sizes.append(len(pub.clauses))
-                if r.key is None:
-                    continue
-                keys += r.key in (x, [1 - v for v in x])
-                for _ in range(args.cts):
-                    cts += 1
-                    if split:
-                        e = 2 ** args.split_bits
-                        p = rng.randrange(e)
-                        spec = cho_scheme.encrypt_split(pub, p, e, rng)
-                        assert cho_scheme.decrypt_split(spec, x, params.k) == p
-                        ok_cts += cho_scheme.decrypt_split(spec, r.key, params.k) == p
-                    else:
-                        p = rng.randrange(2 ** args.bits)
-                        spec = cho_scheme.encrypt_swap(pub, p, args.bits,
-                                                       int(0.3 * len(pub.clauses)), rng)
-                        assert cho_scheme.decrypt_swap(spec, x, params.k) == p
-                        ok_cts += cho_scheme.decrypt_swap(spec, r.key, params.k) == p
-            print(f"| {'4' if split else '2/3'} | {clause_len} | {n} "
-                  f"| {statistics.mean(sizes):.0f} | {args.trials} | {keys}/{args.trials} "
-                  f"| {ok_cts}/{cts} | {min(ranks)}-{max(ranks)} "
-                  f"| {statistics.mean(secs):.2f} |", flush=True)
+            _cho_rows(f"{'4' if split else '2/3'} | {clause_len} | {n}",
+                      (cho_scheme.keygen(params, rng) for _ in range(args.trials)), args, rng)
+
+
+def tbl(args) -> None:
+    """Cho 2026 TBL-MSE keys (E-kSAT with t TBLs, levels x cols torus). Defaults: its
+    Table 1, E-5SAT with t = 4, partitioned encryption with b = 10."""
+    _cho_header("k", "t", "levels x cols", "n")
+    for shape in args.shape:
+        levels, cols = map(int, shape.split("x"))
+        for k, t in zip(args.k, args.t):
+            params = cho_tbl.TblParams(levels, cols, k=k, t=t)
+            rng = random.Random(args.seed + params.n + k)
+            _cho_rows(f"{k} | {t} | {shape} | {params.n}",
+                      (cho_tbl.keygen(params, rng) for _ in range(args.trials)), args, rng)
 
 
 def main() -> None:
@@ -184,13 +209,21 @@ def main() -> None:
     ch.add_argument("--m", type=int, default=20, help="uses of each literal")
     ch.add_argument("--clause-len", type=int, nargs="+", default=[4, 8, 5],
                     help="even: Methods 2/3; odd: split key of Method 4")
-    ch.add_argument("--bits", type=int, default=4, help="b of Method 3")
-    ch.add_argument("--split-bits", type=int, default=10, help="b of Method 4, e = 2^b")
-    ch.add_argument("--trials", type=int, default=5)
-    ch.add_argument("--cts", type=int, default=10, help="ciphertexts per key")
     ch.add_argument("--seed", type=int, default=2025)
+    tb = sub.add_parser("tbl")
+    tb.add_argument("--shape", nargs="+", default=["16x16", "16x32"],
+                    help="levels x columns of the torus, n = levels * columns")
+    tb.add_argument("--k", type=int, nargs="+", default=[5, 4, 3], help="clause widths")
+    tb.add_argument("--t", type=int, nargs="+", default=[4, 5, 2], help="TBLs, one per k")
+    tb.add_argument("--seed", type=int, default=2026)
+    for p in (ch, tb):
+        p.add_argument("--bits", type=int, default=4, help="b of Method 3 (even k)")
+        p.add_argument("--split-bits", type=int, default=10,
+                       help="b of Method 4 / partitioned encryption, e = 2^b")
+        p.add_argument("--trials", type=int, default=5)
+        p.add_argument("--cts", type=int, default=10, help="ciphertexts per key")
     args = parser.parse_args()
-    {"sim": simulate, "poc": poc, "lp": levy_perret, "cho": cho}[args.mode](args)
+    {"sim": simulate, "poc": poc, "lp": levy_perret, "cho": cho, "tbl": tbl}[args.mode](args)
 
 
 if __name__ == "__main__":

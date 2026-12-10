@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cho_attack  # noqa: E402
 import cho_scheme  # noqa: E402
+import cho_tbl  # noqa: E402
 import fq  # noqa: E402
 import lp_attack  # noqa: E402
 import lp_scheme  # noqa: E402
@@ -114,6 +115,37 @@ class ChoTest(unittest.TestCase):
                 self.assertIn(key, expected)
                 if not split:
                     spec = cho_scheme.encrypt_swap(pub, 9, 4, 200, rng)
+                    self.assertEqual(cho_scheme.decrypt_swap(spec, key, pub.k), 9)
+
+
+class ChoTblTest(unittest.TestCase):
+    def test_keygen_balances_clauses_and_literal_uses(self):
+        for k, t in ((3, 2), (4, 1), (5, 4)):
+            with self.subTest(k=k, t=t):
+                params = cho_tbl.TblParams(6, 8, k=k, t=t)
+                x, pub = cho_tbl.keygen(params, random.Random(8))
+                self.assertEqual(len(pub.clauses), 2 * t * params.n)
+                uses = {}
+                for c, ntrue in zip(pub.clauses, pub.ntrue):
+                    self.assertEqual(len({abs(lit) for lit in c}), k)
+                    self.assertIn(ntrue, {k // 2, (k + 1) // 2})
+                    for lit in c:
+                        uses[lit] = uses.get(lit, 0) + 1
+                self.assertEqual(set(uses.values()), {t * k})          # Cho: mu = t k
+                self.assertEqual(pub.ntrue.count(k // 2), len(pub.clauses) // (1 + k % 2))
+
+    def test_attack_recovers_a_working_key(self):
+        rng = random.Random(9)
+        for k, t in ((5, 4), (4, 5)):
+            with self.subTest(k=k):
+                x, pub = cho_tbl.keygen(cho_tbl.TblParams(16, 16, k=k, t=t), rng)
+                key = cho_attack.recover_key(pub).key
+                self.assertIn(key, [x] if k % 2 else [x, [1 - v for v in x]])
+                if k % 2:
+                    spec = cho_scheme.encrypt_split(pub, 700, 1024, rng)
+                    self.assertEqual(cho_scheme.decrypt_split(spec, key, pub.k), 700)
+                else:
+                    spec = cho_scheme.encrypt_swap(pub, 9, 4, 600, rng)
                     self.assertEqual(cho_scheme.decrypt_swap(spec, key, pub.k), 9)
 
 
