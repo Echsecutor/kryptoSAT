@@ -26,12 +26,17 @@ python3 -I -m unittest discover -s attack
 python3 -I attack/experiments.py sim --n 64 128 256 512 --beta 2 3 --trials 10
 python3 -I attack/experiments.py sim --n 1024 --beta 3 --trials 3   # recommended 2015 parameters
 
+# scaling: one tab-separated line per trial; "log" is the tuple length ceil(log2(m) / 3)
+python3 -I attack/experiments.py sim --n 2048 4096 8192 16384 --beta 2 --trials 3 --tsv beta2.tsv
+python3 -I attack/experiments.py sim --n 64 96 128 192 256 384 512 --beta log --trials 3 --tsv log.tsv
+
 # ciphertexts produced by the original C++ proof of concept
 make && python3 -I attack/experiments.py poc --n 128 256 1024 --bits 8
 
 # Levy-dit-Vehel--Perret scheme at the parameters of their report (m = 3.5 n)
 python3 -I attack/experiments.py lp --n 100 500 550 600 --terms ln lg sqrt --beta 0.3333333 0.25
 python3 -I attack/experiments.py lp --q 3 5 7 --n 100 500 --terms lg sqrt --beta 0.3333333 1
+python3 -I attack/experiments.py lp --n 1000 2000 4000 --trials 3   # larger keys
 
 # Cho's equilibrium-SAT scheme at the parameters of its Table 1 (m = 20)
 python3 -I attack/experiments.py cho --n 512 1024 --trials 5

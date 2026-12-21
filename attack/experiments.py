@@ -1,6 +1,7 @@
 """Reproducible experiments for the linear-algebra attack.
 
   python3 -I attack/experiments.py sim --n 64 128 256 512 1024 --beta 2 3 --trials 10
+  python3 -I attack/experiments.py sim --n 64 128 --beta log --tsv runs.tsv  # per-trial data
   python3 -I attack/experiments.py poc --n 256 1024 --bits 8      # attacks bin/kryptoSAT output
   python3 -I attack/experiments.py lp --n 100 500 600 --terms lg sqrt --trials 10
                                        # Levy-dit-Vehel--Perret SAT-based Polly Cracker
@@ -14,6 +15,7 @@ Prints one markdown table row per parameter set.
 from __future__ import annotations
 
 import argparse
+import math
 import random
 import statistics
 import subprocess
@@ -45,14 +47,21 @@ def row(source, n, m, beta, results):
             f"| {mean(1):.0f} | {mean(2):.0f} | {mean(3):.2f} | {mean(4):.2f} |")
 
 
+def tuple_length(beta: str, m: int, k: int = 3) -> int:
+    """beta as given, or "log" for the 2015 suggestion ceil(log2(m) / k)."""
+    return math.ceil(math.log2(m) / k) if beta == "log" else int(beta)
+
+
 def simulate(args) -> None:
     print(HEADER)
-    for beta in args.beta:
+    for beta_arg in args.beta:
         for n in args.n:
+            m = args.ratio * n
+            beta = tuple_length(beta_arg, m)
             rng = random.Random(args.seed + 1000 * beta + n)
             results = []
             for _ in range(args.trials):
-                priv, clauses = keygen(n, args.ratio * n, 3, rng)
+                priv, clauses = keygen(n, m, 3, rng)
                 bit = rng.getrandbits(1)
                 t0 = time.perf_counter()
                 cipher = encrypt(clauses, bit, beta, rng, args.variant)
@@ -60,7 +69,10 @@ def simulate(args) -> None:
                 assert decrypt(cipher, priv) == bit
                 res = attack(clauses, cipher, n, beta)
                 results.append((res.bit == bit, len(cipher), res.columns, t_enc, res.seconds))
-            print(row(f"model ({args.variant})", n, args.ratio * n, beta, results), flush=True)
+                if args.tsv:
+                    with open(args.tsv, "a") as out:
+                        out.write("\t".join(map(str, (n, m, beta, *results[-1]))) + "\n")
+            print(row(f"model ({args.variant})", n, m, beta, results), flush=True)
 
 
 def poc(args) -> None:
@@ -190,7 +202,10 @@ def main() -> None:
         p.add_argument("--n", type=int, nargs="+", default=[64, 128, 256])
         p.add_argument("--ratio", type=int, default=5, help="clauses per variable, m/n")
     sim = sub.choices["sim"]
-    sim.add_argument("--beta", type=int, nargs="+", default=[2, 3])
+    sim.add_argument("--beta", nargs="+", default=["2", "3"],
+                     help='tuple lengths; "log" means ceil(log2(m) / 3)')
+    sim.add_argument("--tsv", help="append one tab-separated line per trial: n, m, beta, "
+                     "broken, terms, columns, encrypt s, attack s")
     sim.add_argument("--trials", type=int, default=10)
     sim.add_argument("--seed", type=int, default=2026)
     sim.add_argument("--variant", choices=["paper", "poc"], default="paper")

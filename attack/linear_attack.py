@@ -90,7 +90,13 @@ class _Echelon:
 
 
 def _bits(mask: int) -> list[int]:
-    return [1 << i for i in range(mask.bit_length()) if mask >> i & 1]
+    """Single-bit masks of the set bits, in O(popcount) rather than O(bit length)."""
+    out = []
+    while mask:
+        low = mask & -mask
+        out.append(low)
+        mask ^= low
+    return out
 
 
 class _PublicKey:
