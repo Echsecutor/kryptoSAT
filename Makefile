@@ -60,7 +60,7 @@ LDFLAGS =
 
 VPATH = $(SRCDIR):$(TESTDIR)
 
-.PHONY: clean all folders tests
+.PHONY: clean all folders tests attack attack-test
 
 .DELETE_ON_ERROR:
 
@@ -121,6 +121,24 @@ kryptoSAT.out: $(BINDIR)/kryptoSAT
 
 clean:
 	@-rm -f $(BINDIR)/* $(TESTDIR)/* *~ $(SRCDIR)/*~ *.o *~
+
+
+# C++ linear-algebra attack (attack/cpp), independent of the 2015 build above
+ATTACKDIR = $(ROOTDIR)/attack/cpp
+ATTACK_LIB = $(filter-out $(ATTACKDIR)/main.cpp $(ATTACKDIR)/test.cpp,$(wildcard $(ATTACKDIR)/*.cpp))
+ATTACK_DEPS = $(wildcard $(ATTACKDIR)/*.h) $(ATTACK_LIB)
+ATTACKFLAGS = -std=c++20 -Wall -Wextra -Wpedantic -Werror
+
+attack: $(BINDIR)/kryptoSAT-attack
+
+attack-test: $(BINDIR)/kryptoSAT-attack-test
+	$<
+
+$(BINDIR)/kryptoSAT-attack: $(ATTACKDIR)/main.cpp $(ATTACK_DEPS) | $(BINDIR)
+	$(CC) $(ATTACKFLAGS) -O3 -march=native -o $@ $< $(ATTACK_LIB)
+
+$(BINDIR)/kryptoSAT-attack-test: $(ATTACKDIR)/test.cpp $(ATTACK_DEPS) | $(BINDIR)
+	$(CC) $(ATTACKFLAGS) -O1 -g -fsanitize=address,undefined -o $@ $< $(ATTACK_LIB)
 
 
 $(BINDIR)/%.o : %.cpp

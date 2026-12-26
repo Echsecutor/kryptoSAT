@@ -1,7 +1,9 @@
 """python3 -I -m unittest discover -s attack   (standard library only)."""
 
 import random
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -15,7 +17,10 @@ import lp_attack  # noqa: E402
 import lp_scheme  # noqa: E402
 from anf import evaluate, mul, negated_clause  # noqa: E402
 from linear_attack import attack  # noqa: E402
-from model import decrypt, encrypt, keygen  # noqa: E402
+from model import (decrypt, encrypt, keygen, read_ciphers, read_cleartext,  # noqa: E402
+                   read_private_key, read_public_key)
+
+CPP_ATTACK = Path(__file__).resolve().parent.parent / "bin" / "kryptoSAT-attack"
 
 
 class AnfTest(unittest.TestCase):
@@ -147,6 +152,30 @@ class ChoTblTest(unittest.TestCase):
                 else:
                     spec = cho_scheme.encrypt_swap(pub, 9, 4, 600, rng)
                     self.assertEqual(cho_scheme.decrypt_swap(spec, key, pub.k), 9)
+
+
+@unittest.skipUnless(CPP_ATTACK.exists(), "C++ attack not built (make attack)")
+class CppCrossTest(unittest.TestCase):
+    """C++ keys and ciphertexts decrypt in the Python model, and both attacks agree."""
+
+    def test_cpp_instances(self):
+        for beta in (2, 3):
+            with self.subTest(beta=beta), tempfile.TemporaryDirectory() as tmp:
+                prefix = f"{tmp}/k"
+                run = lambda *a: subprocess.run([str(CPP_ATTACK), *a], check=True,  # noqa: E731
+                                                capture_output=True, text=True).stdout
+                run("gen", "--n", "64", "--beta", str(beta), "--bits", "4", "--seed", str(beta),
+                    "--out", prefix)
+                n, clauses = read_public_key(Path(f"{prefix}.pub"))
+                priv = read_private_key(Path(f"{prefix}.priv"))
+                text = read_cleartext(Path(f"{prefix}.text"))
+                ciphers = read_ciphers(Path(f"{prefix}.cipher"))
+                self.assertEqual([decrypt(g, priv) for g in ciphers], text)
+                python = [attack(clauses, g, n, beta) for g in ciphers]
+                self.assertEqual([r.bit for r in python], text)
+                rows = [line.split("|") for line in run("file", "--pub", f"{prefix}.pub", "--cipher",
+                                                        f"{prefix}.cipher").splitlines()[2:]]
+                self.assertEqual([int(r[2]) for r in rows], text)
 
 
 if __name__ == "__main__":
